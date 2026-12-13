@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0e0e14">
+<title>Нікопольщина — загрози</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#0e0e14;--card:#1a1a24;--line:#262636;--tx:#ececf4;--mu:#9a9ab0}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:14px/1.35 system-ui,-apple-system,sans-serif}
+#app{display:grid;grid-template-rows:auto auto 1fr 40vh;height:100%;height:100dvh}
+header{padding:8px 10px 6px;padding-top:max(8px,env(safe-area-inset-top))}
+.top{display:flex;align-items:center;gap:8px}
+h1{font-size:17px;margin:0;font-weight:650;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.live{width:9px;height:9px;border-radius:50%;background:#555;flex:none}
+.live.ok{background:#2ecc71;box-shadow:0 0 0 0 #2ecc7188;animation:lv 2s infinite}
+.live.bad{background:#ff3b5c}
+@keyframes lv{to{box-shadow:0 0 0 7px #2ecc7100}}
+.ib{width:38px;height:38px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tx);font-size:17px;flex:none}
+.ib.on{border-color:#7c5cff;background:#241d45}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-top:8px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1.5px solid var(--c,#444);background:var(--card);color:var(--tx);border-radius:16px;padding:5px 11px;font-size:13px}
+.chip.off{opacity:.35;border-style:dashed}
+select.chip{appearance:none;-webkit-appearance:none;padding-right:11px}
+#banner{display:none;background:#5a1d2a;padding:7px 10px;font-size:13px}
+#banner.info{background:#1f3a5a}
+#map{width:100%;height:100%;background:#111}
+.dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6)}
+#sheet{display:flex;flex-direction:column;min-height:0;border-top:1px solid var(--line)}
+#sum{padding:7px 12px 3px;font-size:12px;color:var(--mu)}
+#list{overflow:auto;flex:1;padding:0 8px}
+.row{display:flex;gap:10px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);color:var(--tx);padding:9px 4px;font:inherit}
+.row.end{opacity:.5}
+.bar{width:4px;border-radius:2px;flex:none;background:var(--c)}
+.ic{width:30px;height:30px;flex:none;border-radius:50%;border:2px solid var(--c);display:flex;align-items:center;justify-content:center}
+.ic svg{width:17px;height:17px;fill:var(--c);stroke:var(--c)}
+.rt{flex:1;min-width:0}.rt b{font-weight:600}
+.mu{color:var(--mu);font-size:12px}
+.tag{font-size:11px;padding:1px 6px;border-radius:8px;margin-left:4px;background:#ff3b5c33;color:#ff8296;white-space:nowrap}
+.tag.e{background:#ffffff14;color:var(--mu)}
+#foot{padding:7px 12px;padding-bottom:max(7px,env(safe-area-inset-bottom));font-size:11px;color:var(--mu);border-top:1px solid var(--line)}
+#foot a{color:#9ab4ff}
+.mk{position:relative;display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;background:#14141c;border:2.5px solid var(--c)}
+.mk svg{width:21px;height:21px;fill:var(--c);stroke:var(--c);transition:transform .3s}
+.mk.ap{border-style:dashed}
+.mk.end{filter:grayscale(.7)}
+.mk b{position:absolute;right:-8px;top:-8px;background:var(--c);color:#000;border-radius:9px;font-size:11px;padding:0 5px;line-height:17px}
+.mk.new::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:2px solid var(--c);animation:p 1.5s infinite}
+@keyframes p{to{transform:scale(2.6);opacity:0}}
+.me{width:16px;height:16px;border-radius:50%;background:#3d8bff;border:3px solid #fff;box-shadow:0 0 0 6px #3d8bff44}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--tx)}
+.leaflet-popup-content{margin:10px 12px;font-size:13px}
+.leaflet-popup-content a{color:#9ab4ff}
+.tl{margin:6px 0;padding-left:0;list-style:none}.tl li{padding:2px 0}.tl i{color:var(--mu);font-style:normal;font-size:11px}
+.leaflet-tooltip{background:var(--card);color:var(--tx);border:1px solid var(--line)}
+.leaflet-container a.leaflet-popup-close-button{color:var(--mu)}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 64px);transform:translateX(-50%);background:#ff3b5c;color:#fff;font-weight:600;
+ padding:10px 14px;border-radius:12px;z-index:2000;display:none;max-width:92vw;box-shadow:0 6px 20px #0008}
+@media(min-width:820px){#app{grid-template-columns:1fr 360px;grid-template-rows:auto auto 1fr}
+ header,#banner{grid-column:1/3}#map{grid-column:1;grid-row:3}#sheet{grid-column:2;grid-row:3;border-top:0;border-left:1px solid var(--line)}}
+</style></head><body>
+<div id="app">
+ <header>
+  <div class="top"><span id="live" class="live"></span><h1 id="ttl">Нікопольщина</h1>
+   <button id="me" class="ib" aria-label="Моє місце">📍</button><button id="snd" class="ib" aria-label="Звук">🔕</button></div>
+  <div class="chips" id="chips"></div>
+ </header>
+ <div id="banner"></div>
+ <div id="map"></div>
+ <section id="sheet">
+  <div id="sum"></div>
+  <div id="list"></div>
+  <div id="foot"><span id="stat">Підключаюсь…</span> · <a href="debug" target="_blank" rel="noopener">що розпізнано</a><br>
+   Неофіційні дані з Telegram, можливі помилки. Не замінює офіційні тривоги — у разі загрози негайно в укриття. Влучання й наслідки не показуються.</div>
+ </section>
+</div>
+<div id="toast"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const T={
+ fpv:{n:'FPV',c:'#2ec4b6',i:'<circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><rect x="9" y="8" width="6" height="8" rx="1"/><path d="M7 7L17 17M17 7L7 17" stroke-width="1.6"/>'},
+ drone:{n:'Шахеди/БпЛА',c:'#ff9f1c',i:'<path d="M12 2L21 20L12 16L3 20Z"/>'},
+ recon:{n:'Розвідка/скиди',c:'#4cc9f0',i:'<path d="M12 6C6.5 6 3 12 3 12s3.5 6 9 6 9-6 9-6-3.5-6-9-6Zm0 9.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/>'},
+ missile:{n:'Ракети',c:'#ff3b5c',i:'<path d="M12 2C14 5 14.5 9 14.5 13V17L18 21L14.5 20L12 22L9.5 20L6 21L9.5 17V13C9.5 9 10 5 12 2Z"/>'},
+ kab:{n:'КАБи',c:'#b57cff',i:'<path d="M12 3C16 3 18 8 18 13C18 16 15.5 18 12 18C8.5 18 6 16 6 13C6 8 8 3 12 3ZM9 18L8 22H16L15 18Z"/>'},
+ other:{n:'Інше',c:'#9a9ab0',i:'<circle cx="12" cy="12" r="6"/>'}};
+const ROT={fpv:1,drone:1,missile:1};
+const APPROX=['місто','громада','пошук OSM','центр','неточно'];
+const $=s=>document.querySelector(s);
+const ls={get(k,d){try{const v=localStorage.getItem('tm_'+k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('tm_'+k,JSON.stringify(v))}catch{}}};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hm=t=>new Date(t).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Kyiv'});
+const ago=t=>{const m=Math.round((Date.now()-t)/60000);return m<1?'щойно':m<60?m+' хв тому':Math.floor(m/60)+' год '+(m%60)+' хв тому'};
+const R=Math.PI/180,km=(a,b)=>6371*Math.hypot((b.lon-a.lon)*R*Math.cos((a.lat+b.lat)/2*R),(b.lat-a.lat)*R);
+const bearing=(a,b)=>Math.atan2((b.lon-a.lon)*Math.cos(a.lat*R),b.lat-a.lat)/R;
+const fmtKm=d=>d<1?Math.round(d*1000)+' м':d.toFixed(1).replace('.',',')+' км';
+
+let on=ls.get('on',{}),age=ls.get('age',60),showEnded=ls.get('ended',true),sound=ls.get('sound',false),RADIUS=ls.get('radius',5);
+let data=[],marks={},seen=null,me=null,meMk=null,watch=null,ac=null,lastOk=0;
+
+const map=L.map('map',{zoomControl:false,attributionControl:true}).setView([47.567,34.396],12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap',className:'dark-tiles'}).addTo(map);
+const layer=L.layerGroup().addTo(map);
+
+function chips(){
+ const c=$('#chips');c.innerHTML='';
+ for(const [k,v] of Object.entries(T)){if(k==='other')continue;
+  const b=document.createElement('button');b.className='chip'+(on[k]===false?' off':'');b.style.setProperty('--c',v.c);b.textContent=v.n;
+  b.onclick=()=>{on[k]=on[k]===false;ls.set('on',on);chips();render()};c.appendChild(b)}
+ const s=document.createElement('select');s.className='chip';
+ s.innerHTML=[15,30,60,120].map(m=>`<option value="${m}"${m==age?' selected':''}>${m<60?m+' хв':m/60+' год'}</option>`).join('');
+ s.onchange=()=>{age=+s.value;ls.set('age',age);render()};c.appendChild(s);
+ const e=document.createElement('button');e.className='chip'+(showEnded?'':' off');e.textContent='Завершені';
+ e.onclick=()=>{showEnded=!showEnded;ls.set('ended',showEnded);chips();render()};c.appendChild(e);
+}
+
+function icon(e,last,rot,op,now){
+ const t=T[e.type]||T.other,ended=e.status==='ended';
+ const cls='mk'+(!ended&&now-e.t<180000?' new':'')+(APPROX.includes(last.acc)?' ap':'')+(ended?' end':'');
+ return L.divIcon({className:'',iconSize:[36,36],iconAnchor:[18,18],
+  html:`<span class="${cls}" style="--c:${t.c};opacity:${op}"><svg viewBox="0 0 24 24" style="transform:rotate(${rot}deg)">${t.i}</svg>${e.count>1?'<b>'+e.count+'</b>':''}</span>`});
+}
+function popup(e){
+ const t=T[e.type]||T.other,ended=e.status==='ended';
+ return `<b>${t.n}${e.count>1?' ×'+e.count:''}</b><span class="tag${ended?' e':''}">${ended?'завершено':'триває'}</span>
+ ${e.header?`<div class="mu">${esc(e.header)}</div>`:''}
+ <ol class="tl">${e.pts.slice().reverse().map(p=>`<li><b>${hm(p.t)}</b> ${esc(p.label)} <i>${esc(p.acc)}</i></li>`).join('')}</ol>
+ ${me?`<div class="mu">Від вас: ${fmtKm(km(me,e.pts[e.pts.length-1]))}</div>`:''}
+ ${(e.srcs||[e.src]).length>1?'Джерела: ':'Джерело: '}${(e.srcs||[e.src]).map((s,k)=>`<a href="${esc((e.links||[e.link])[k])}" target="_blank" rel="noopener">@${esc(s)}</a>`).join(', ')}`;
+}
+function render(){
+ layer.clearLayers();marks={};const list=$('#list');list.innerHTML='';
+ const now=Date.now(),lim=age*60000;
+ const v=data.filter(e=>on[e.type]!==false&&now-e.t<lim&&(showEnded||e.status!=='ended'))
+  .sort((a,b)=>(a.status==='ended')-(b.status==='ended')||b.t-a.t);
+ for(const e of v.slice().reverse()){
+  const t=T[e.type]||T.other,ended=e.status==='ended',pts=e.pts,last=pts[pts.length-1],prev=pts[pts.length-2];
+  const op=ended?.5:Math.max(.4,1-(now-e.t)/lim*.6);
+  if(pts.length>1){
+   L.polyline(pts.map(p=>[p.lat,p.lon]),{color:t.c,weight:3,opacity:op*.85,dashArray:ended?'4 8':null}).addTo(layer);
+   pts.slice(0,-1).forEach(p=>L.circleMarker([p.lat,p.lon],{radius:4,color:t.c,weight:2,fillColor:'#14141c',fillOpacity:1,opacity:op})
+    .bindTooltip(hm(p.t)+' · '+esc(p.label)).addTo(layer));
+  }
+  const rot=prev&&ROT[e.type]&&km(prev,last)>0.05?bearing(prev,last):0;
+  marks[e.id]=L.marker([last.lat,last.lon],{icon:icon(e,last,rot,op,now),zIndexOffset:ended?0:1000}).bindPopup(popup(e)).addTo(layer);
+ }
+ const act=v.filter(e=>e.status!=='ended').length;
+ $('#sum').textContent=v.length?`Активних: ${act} · завершених: ${v.length-act}`:'';
+ for(const e of v){
+  const t=T[e.type]||T.other,ended=e.status==='ended',pts=e.pts,last=pts[pts.length-1];
+  const b=document.createElement('button');b.className='row'+(ended?' end':'');b.style.setProperty('--c',t.c);
+  b.innerHTML=`<span class="ic"><svg viewBox="0 0 24 24">${t.i}</svg></span><span class="rt"><b>${t.n}${e.count>1?' ×'+e.count:''} · ${esc(last.label)}</b>
+   <span class="tag${ended?' e':''}">${ended?'завершено':'триває'}</span>
+   <div class="mu">${hm(e.t)} (${ago(e.t)})${pts.length>1?' · з '+esc(pts[0].label)+' '+hm(pts[0].t):''}${me?' · '+fmtKm(km(me,last))+' від вас':''}</div></span>`;
+  b.onclick=()=>{map.flyTo([last.lat,last.lon],Math.max(map.getZoom(),14),{duration:.6});setTimeout(()=>marks[e.id]&&marks[e.id].openPopup(),650)};
+  list.appendChild(b);
+ }
+ if(!v.length)list.innerHTML='<div class="mu" style="padding:14px 4px">Зараз загроз немає (за вибраний час). Карта оновлюється автоматично.</div>';
+}
+
+function banner(text,info){const b=$('#banner');b.style.display=text?'block':'none';b.className=info?'info':'';b.textContent=text||''}
+function toast(text){const t=$('#toast');t.textContent=text;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',7000)}
+function beep(){if(!ac)return;try{const t0=ac.currentTime;[0,.25].forEach(d=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=d?1180:880;
+ g.gain.setValueAtTime(.0001,t0+d);g.gain.exponentialRampToValueAtTime(.35,t0+d+.02);g.gain.exponentialRampToValueAtTime(.0001,t0+d+.2);
+ o.connect(g).connect(ac.destination);o.start(t0+d);o.stop(t0+d+.22)})}catch{}}
+function unlockAudio(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch{}}
+
+function alerts(){
+ const cur=new Map(data.filter(e=>e.status!=='ended').map(e=>[e.id,e.pts.length]));
+ if(seen){
+  for(const e of data){if(e.status==='ended')continue;
+   const prevN=seen.get(e.id),last=e.pts[e.pts.length-1];
+   const isNew=prevN==null,moved=prevN!=null&&e.pts.length>prevN;
+   const near=me?km(me,last)<=RADIUS:true;
+   if((isNew&&near)||(moved&&me&&near)){
+    const t=T[e.type]||T.other;
+    toast(`${isNew?'Нова загроза':'Рух'}: ${t.n} · ${last.label}${me?' · '+fmtKm(km(me,last)):''}`);
+    if(sound)beep();try{navigator.vibrate&&navigator.vibrate([250,120,250])}catch{}
+    break;
+   }}
+ }
+ seen=cur;
+}
+
+async function load(){
+ try{const r=await fetch('api/events',{cache:'no-store'});if(!r.ok)throw 0;data=await r.json();lastOk=Date.now();banner('');alerts();render()}
+ catch{banner(lastOk?'Немає зв\'язку з сервером. Показано останні отримані дані.':'Сервер прокидається (до хвилини)…',!lastOk)}
+}
+async function status(){
+ try{const s=await(await fetch('api/status',{cache:'no-store'})).json();
+  const live=$('#live'),parts=[];
+  if(!s.channels.length){parts.push('Канал не вказано в channels.json');live.className='live bad'}
+  for(const c of s.channels){const x=s.chStat[c];
+   if(!x)parts.push('@'+c+': чекаю…');else if(x.ok)parts.push('@'+c+' ✓ '+ago(x.at));else parts.push('@'+c+': '+x.err+(x.retryIn?' (повтор через '+x.retryIn+' с)':''));
+   live.className='live '+(x&&x.ok&&s.now-x.at<120000?'ok':x?'bad':'')}
+  parts.push(s.gz.places?`база: ${s.gz.places} н.п., ${s.gz.streets} вулиць`:'база OSM завантажується…');
+  $('#stat').textContent=parts.join(' · ');
+ }catch{}
+}
+
+$('#me').onclick=()=>{
+ if(watch!=null){navigator.geolocation.clearWatch(watch);watch=null;me=null;if(meMk){map.removeLayer(meMk);meMk=null}$('#me').classList.remove('on');render();return}
+ if(!navigator.geolocation){banner('Геолокація недоступна в цьому браузері');return}
+ let first=true;
+ watch=navigator.geolocation.watchPosition(p=>{me={lat:p.coords.latitude,lon:p.coords.longitude};$('#me').classList.add('on');
+  if(!meMk)meMk=L.marker([me.lat,me.lon],{icon:L.divIcon({className:'',html:'<div class="me"></div>',iconSize:[22,22],iconAnchor:[11,11]}),zIndexOffset:2000}).addTo(map);
+  else meMk.setLatLng([me.lat,me.lon]);
+  if(first){map.flyTo([me.lat,me.lon],Math.max(map.getZoom(),14));first=false}render()},
+  ()=>{banner('Немає доступу до місцезнаходження. Дозвольте його в Налаштуваннях → Safari → Розташування.');watch=null},
+  {enableHighAccuracy:true,maximumAge:15000});
+};
+const sndBtn=$('#snd');
+const sndUI=()=>{sndBtn.textContent=sound?'🔔':'🔕';sndBtn.classList.toggle('on',sound)};
+sndBtn.onclick=()=>{unlockAudio();sound=!sound;ls.set('sound',sound);sndUI();if(sound){beep();toast('Звук увімкнено. Сповіщення: нові загрози'+(me?' в радіусі '+RADIUS+' км':' (увімкніть 📍, щоб лише поруч)'))}};
+document.addEventListener('touchend',unlockAudio,{once:true});document.addEventListener('click',unlockAudio,{once:true});
+
+fetch('api/config').then(r=>r.json()).then(c=>{if(c.title){$('#ttl').textContent=c.title;document.title=c.title+' — загрози'}
+ if(c.center)map.setView(c.center,c.zoom||12)}).catch(()=>{});
+chips();sndUI();load();status();
+setInterval(load,2000);setInterval(status,15000);setInterval(render,30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){load();status()}});
+</script></body></html>
