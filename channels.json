@@ -1,0 +1,6 @@
+{
+  "channels": ["ShoKudaNik", "warningNK", "huevuy_mn"],
+  "pollSeconds": 2,
+  "ttlMinutes": 120,
+  "defaultType": "fpv"
+}
