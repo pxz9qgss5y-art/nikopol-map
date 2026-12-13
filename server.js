@@ -154,6 +154,7 @@ function compile(g) {
   const dt = towns.find(t => t.n.some(x => norm(x) === d)) || points.find(p => norm(p.name) === d);
   if (dt) DEF = dt;
   Object.assign(gzInfo, { places: places.length, streets: streets.length, pois: pois.length });
+  buildHroms();
   for (const p of posts.values()) p.dirty = true;
 }
 
@@ -177,6 +178,110 @@ async function loadGazetteer(force) {
     } catch (e) { gzInfo.err = e.message; log('overpass', ep, e.message); }
   }
   setTimeout(() => loadGazetteer(true), 5 * 60000);   // повторити через 5 хв
+}
+
+// ---------- Громади: склад (local.json, з decentralization.gov.ua) і межі (OpenStreetMap) ----------
+const BQ = `[out:json][timeout:180];relation["boundary"="administrative"]["admin_level"="7"]${BB};out geom;`;
+const BFILE = path.join(DIR, 'boundaries.json');
+let BND = [], HROMS = [], curHroms = new Set();
+// точка всередині межі (метод променя; порядок відрізків межі не важливий)
+function pip(pt, lines) {
+  let inside = false;
+  for (const ln of lines) for (let i = 1; i < ln.length; i++) {
+    const [y1, x1] = ln[i - 1], [y2, x2] = ln[i];
+    if ((y1 > pt.lat) !== (y2 > pt.lat) && pt.lon < (x2 - x1) * (pt.lat - y1) / (y2 - y1) + x1) inside = !inside;
+  }
+  return inside;
+}
+function buildHroms() {
+  const list = Object.entries(loc.hromadas || {}).map(([label, v]) => {
+    const m = norm(label).match(/^([а-я]+) (мтг|стг|сгт|тг|сг)/);
+    return { key: label, label, adj: m ? m[1] : norm(label).split(' ')[0], kind: m ? hrKind(m[2]) : '', centreName: v.centre,
+      members: new Set((v.settlements || []).map(norm)) };
+  });
+  for (const h of list) {
+    const b = BND.find(x => x.n.some(y => { const ny = norm(y);
+      return ny.slice(0, 6) === h.adj.slice(0, 6) && (h.kind === 'm' ? /миска/.test(ny) : h.kind === 's' ? /селищна|силска/.test(ny) : true); }));
+    h.lines = b ? b.lines : null;
+    const cands = GZ.places.filter(p => p.r >= 2 && p.n.some(x => norm(x) === norm(h.centreName || '')));
+    const fit = p => h.kind === 'm' ? p.r >= 4 : h.kind === 's' ? p.r === 3 || p.r === 4 : true;   // МТГ — місто, СТГ — село/селище
+    h.centre = (h.lines && cands.find(p => pip(p, h.lines))) || cands.sort((a, b) => fit(b) - fit(a))[0] || null;
+    if (!h.centre && h.lines) { const all = h.lines.flat(); h.centre = { name: h.label, lat: all.reduce((a, q) => a + q[0], 0) / all.length, lon: all.reduce((a, q) => a + q[1], 0) / all.length, r: 3 }; }
+  }
+  HROMS = list; gzInfo.hroms = list.filter(h => h.lines).length;
+  // до якої громади належить кожен населений пункт: спершу за межею, інакше за офіційним складом (найближча до центру громади)
+  for (const p of GZ.places) {
+    const inB = HROMS.find(h => h.lines && pip(p, h.lines));
+    if (inB) { p.hrom = inB.key; continue; }
+    const byList = HROMS.filter(h => h.centre && p.n.some(x => h.members.has(norm(x))) && km(p, h.centre) < 40).sort((a, b) => km(p, a.centre) - km(p, b.centre))[0];
+    p.hrom = byList ? byList.key : null;
+  }
+}
+async function loadBoundaries(force) {
+  if (!force) try {
+    const b = JSON.parse(fs.readFileSync(BFILE, 'utf8'));
+    if (Date.now() - b.at < 30 * 864e5 && b.list.length) { BND = b.list; buildHroms(); for (const p of posts.values()) p.dirty = true; log('межі громад з кешу:', BND.length); return; }
+  } catch { }
+  for (const ep of OVERPASS) {
+    try {
+      const r = await fetch(ep, { method: 'POST', headers: { 'user-agent': UA, 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'data=' + encodeURIComponent(BQ), signal: AbortSignal.timeout(240000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const els = (await r.json()).elements || [];
+      const list = els.filter(e => e.tags && e.tags.name).map(e => ({ name: e.tags['name:uk'] || e.tags.name, n: namesOf(e.tags),
+        lines: (e.members || []).filter(m => m.type === 'way' && m.geometry && m.role !== 'inner')
+          .map(m => m.geometry.filter((q, i, a) => i % 2 === 0 || i === a.length - 1).map(q => [+q.lat.toFixed(5), +q.lon.toFixed(5)])) }))
+        .filter(x => x.lines.length);
+      if (!list.length) throw new Error('порожня відповідь');
+      BND = list; fs.writeFile(BFILE, JSON.stringify({ at: Date.now(), list }), () => { });
+      buildHroms(); for (const p of posts.values()) p.dirty = true;
+      gzInfo.hroms = HROMS.filter(h => h.lines).length; log('межі громад:', list.length);
+      return;
+    } catch (e) { log('межі громад', ep, e.message); }
+  }
+  setTimeout(() => loadBoundaries(true), 10 * 60000);
+}
+
+// ---------- Колишнє Каховське водосховище: звідки заходять дрони ----------
+// Лінія русла Дніпра береться з OpenStreetMap; її можна замінити своєю в local.json ("reservoir": [[ш, д], …]).
+const RQ = `[out:json][timeout:120];way["waterway"="river"]["name"~"Дніпро|Днепр|Dnipro|Dnieper"]${BB};out geom;`;
+const RFILE = path.join(DIR, 'river.json');
+let RIVER = Array.isArray(loc.reservoir) && loc.reservoir.length > 1 ? [loc.reservoir.map(q => [+q[0], +q[1]])] : [];
+function nearestOnRiver(p) {
+  let best = null;
+  for (const ln of RIVER) for (let i = 1; i < ln.length; i++) {
+    const a = { lat: ln[i - 1][0], lon: ln[i - 1][1] }, b = { lat: ln[i][0], lon: ln[i][1] };
+    const kx = Math.cos(a.lat * R), dx = (b.lon - a.lon) * kx, dy = b.lat - a.lat;
+    let u = ((p.lon - a.lon) * kx * dx + (p.lat - a.lat) * dy) / (dx * dx + dy * dy || 1); u = Math.max(0, Math.min(1, u));
+    const q = { lat: a.lat + dy * u, lon: a.lon + (b.lon - a.lon) * u }; q.d = km(p, q);
+    if (!best || q.d < best.d) best = q;
+  }
+  return best;
+}
+async function loadRiver(force) {
+  if (Array.isArray(loc.reservoir) && loc.reservoir.length > 1) return;
+  if (!force) try { const r = JSON.parse(fs.readFileSync(RFILE, 'utf8')); if (r.lines && r.lines.length) { RIVER = r.lines; log('русло з кешу'); return; } } catch { }
+  for (const ep of OVERPASS) {
+    try {
+      const r = await fetch(ep, { method: 'POST', headers: { 'user-agent': UA, 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'data=' + encodeURIComponent(RQ), signal: AbortSignal.timeout(180000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const lines = ((await r.json()).elements || []).filter(e => e.geometry).map(e => e.geometry.map(q => [+q.lat.toFixed(5), +q.lon.toFixed(5)]));
+      if (!lines.length) throw new Error('порожня відповідь');
+      RIVER = lines; fs.writeFile(RFILE, JSON.stringify({ at: Date.now(), lines }), () => { });
+      for (const p of posts.values()) p.dirty = true; log('русло Дніпра:', lines.length, 'ліній'); return;
+    } catch (e) { log('русло', ep, e.message); }
+  }
+  setTimeout(() => loadRiver(true), 10 * 60000);
+}
+// Перша точка загрози, названа лише громадою / містом / селом біля води, ставиться навпроти — над водосховищем.
+const FROM_WATER = { fpv: 1, recon: 1, drone: 1, other: 1 }, WHOLE = ['громада', 'місто', 'село', 'центр'];
+function startOverWater(tr) {
+  const p = tr.pts[0];
+  if (!p || !FROM_WATER[tr.type] || !WHOLE.includes(p.acc) || !RIVER.length) return;
+  const q = nearestOnRiver(p);
+  if (!q || q.d > (loc.reservoirKm || 15)) return;
+  Object.assign(p, { lat: q.lat, lon: q.lon, label: p.label + ' — над водосховищем', acc: 'водосховище' });
 }
 
 // ---------- Пошук місця в рядку ----------
@@ -212,7 +317,7 @@ const toks = s => norm(String(s).replace(/корп\S*\s*№?\s*\d+/gi, ' ')).spl
   .filter(w => /^\d+$/.test(w) || w.length >= 4).map(w => /^\d+$/.test(w) ? w : stem(w));
 const accOf = p => p.seg ? 'траса' : p.area ? 'район' : p.approx ? 'місто' : p.kind === 'street' ? 'вулиця' : p.kind === 'poi' ? "об'єкт" : p.kind === 'point' ? 'точка' :
   p.kind === 'admin' ? 'громада' : p.r >= 4 ? 'місто' : p.r === 3 ? 'село' : 'місцевість';
-const mk = (p, label) => ({ lat: p.lat, lon: p.lon, acc: accOf(p),
+const mk = (p, label) => ({ lat: p.lat, lon: p.lon, acc: accOf(p), hrom: p.hrom || undefined,
   label: label || ((p.kind === 'street' || p.kind === 'poi') && p.town ? (p.g ? p.name[0].toUpperCase() + p.name.slice(1) : p.name) + ', ' + p.town.name : p.name) });
 
 function poiMatch(n, ctx) {
@@ -244,13 +349,30 @@ function resolveTarget(target, ctx) {
   return poiMatch(n, ctx);
 }
 const HR = /(?:^| )([а-я]{4,}) (мтг|стг|сгт|сг|тг|отг|миска громада|селищна громада|силска громада|громада|громади)(?= |$)/;
-function hromada(adj, kind) {
-  const want = /^м/.test(kind) ? /миска/ : /^(с|селищн|силск)/.test(kind) ? /селищна|силска/ : /./;
+// Тип громади важливий: «Покровська МТГ» — місто Покров, «Покровська СТГ» — громада з центром у селі/селищі.
+const hrKind = k => /^м/.test(k) ? 'm' : /^(с|селищн|силск)/.test(k) ? 's' : '';
+function hromadaTown(adj, kind) {
+  let best = null, score = -1;
+  for (const t of GZ.towns) for (const x of t.n) {
+    const nx = norm(x); let k = 0; while (k < nx.length && nx[k] === adj[k]) k++;
+    if (k < 5) continue;
+    const fits = kind === 'm' ? t.r >= 4 : kind === 's' ? t.r <= 4 && !(t.r === 5) : true;  // місто для МТГ; село/селище для СТГ
+    const sc = (fits ? 100 : 0) + k;
+    if (sc > score) { score = sc; best = t; }
+  }
+  return best;
+}
+function hromadaInfo(adj, kind) {
+  return HROMS.find(h => h.adj.slice(0, 6) === adj.slice(0, 6) && (!kind || !h.kind || h.kind === kind) && h.centre) || null;
+}
+function hromada(adj, kindWord) {
+  const hi = hromadaInfo(adj, hrKind(kindWord));
+  if (hi) return { lat: hi.centre.lat, lon: hi.centre.lon, label: hi.label, acc: 'громада', area: hi.lines ? hi.key : undefined, hrom: hi.key };
+  const kind = hrKind(kindWord), want = kind === 'm' ? /миска/ : kind === 's' ? /селищна|силска/ : /./;
   const same = x => x.adj.some(y => y.length >= 6 && y.slice(0, 6) === adj.slice(0, 6));
-  const a = GZ.admins.find(x => same(x) && x.n.some(y => want.test(norm(y)))) || GZ.admins.find(same);
+  const a = GZ.admins.find(x => same(x) && x.n.some(y => want.test(norm(y)))) || (kind ? null : GZ.admins.find(same));
   if (a) return mk(a);
-  let best = null, bl = 4;
-  for (const t of GZ.towns) for (const x of t.n) { const nx = norm(x); let k = 0; while (k < nx.length && nx[k] === adj[k]) k++; if (k > bl) { bl = k; best = t; } }
+  const best = hromadaTown(adj, kind);
   return best && { lat: best.lat, lon: best.lon, label: best.name + ' (громада)', acc: 'громада' };
 }
 
@@ -296,8 +418,12 @@ function locate(body, isItem, ctx, hint) {
         .sort((a, b) => hintOk(b.e) - hintOk(a.e) || km(a.e, lctx) - km(b.e, lctx));
       if (!ok.length) continue;
       const h = ok[0];
+      const vill = GZ.places.filter(p => p.r >= 3 && !p.approx && p.n.some(x => norm(x) === norm(h.e.key)));
+      if (vill.length && /^(с|село|сел|смт|селище|селищ)$/.test(wordBefore(t, h.i))) continue;   // «с. Новопавлівка» — село, не район міста
       // запасні варіанти з тією ж назвою поблизу (напр. Нікопольська і Покровська СЕС) — остаточно вибере маршрут
       const alts = [h, ...hs.filter(o => o !== h && (hintOk(o.e) || km(o.e, lctx) < 25))].map(o => ({ ...mk(o.e), bias: hintOk(o.e) ? 0 : 1.5 }));
+      for (const p of vill) if (km(p, lctx) < 40) alts.push({ ...mk(p), bias: 2 });
+      if (alts.length > 1 && alts[0].label !== mk(h.e).label) alts.unshift({ ...mk(h.e), bias: 0 });
       res.push({ ...mk(h.e), seg: h.e.seg, alts: alts.length > 1 ? alts : undefined, i: h.i }); t = blank(t, h);
     }
   }
@@ -321,10 +447,12 @@ function locate(body, isItem, ctx, hint) {
   }
   // населені пункти, мікрорайони
   const ph = hitsIn(t, GZ.places, placeOk);
-  for (const h of ph) { h.twins = ph.filter(o => o.i === h.i && o.len === h.len && norm(o.e.name) === norm(h.e.name)); h.dup = h.twins.some(o => o !== h && km(o.e, lctx) < km(h.e, lctx)); }
+  const inH = o => !!(o.e.hrom && curHroms.has(o.e.hrom));
+  const score = o => (/^(с|село|сел|смт|селище|селищ)$/.test(wordBefore(t, o.i)) && o.e.r >= 3 ? 1000 : 0) + (inH(o) ? 100 : 0) - km(o.e, lctx);
+  for (const h of ph) { h.twins = ph.filter(o => o.i === h.i && o.len === h.len && norm(o.e.name) === norm(h.e.name)); h.dup = h.twins.some(o => o !== h && score(o) > score(h)); }
   for (const h of noOverlap(ph.filter(h => !h.dup), t)) {
     const tw = h.twins.filter(o => o !== h && km(o.e, lctx) < 40);
-    if (tw.length) h.alts = [h, ...tw].map(o => ({ ...mk(o.e), bias: 0 }));
+    if (tw.length) h.alts = [h, ...tw].map(o => ({ ...mk(o.e), bias: curHroms.size && !inH(o) ? 3 : 0 }));
     if (h.e.r >= 3 && res.some(r => km(r, h.e) < 8 && r.acc !== 'громада')) continue;  // уже є точніше місце в цьому місті
     res.push({ ...mk(h.e), alts: h.alts, i: h.i });
   }
@@ -366,9 +494,8 @@ function townOfLine(l) {
   if (hs.length === 1) return hs[0].e;
   if (hs.length > 1) return undefined;                               // «Нікополь/Марганець» — заголовок, не контекст
   const m = HR.exec(t); if (!m) return null;
-  let best = null, bl = 4;
-  for (const tw of GZ.towns) for (const x of tw.n) { const nx = norm(x); let k = 0; while (k < nx.length && nx[k] === m[1][k]) k++; if (k > bl) { bl = k; best = tw; } }
-  return best;
+  const hi = hromadaInfo(m[1], hrKind(m[2]));
+  return hi && hi.centre && hi.centre.n ? hi.centre : hromadaTown(m[1], hrKind(m[2]));
 }
 // ---------- Вибір маршруту серед усіх варіантів ----------
 // Кожен неоднозначний пункт має кілька варіантів (дві СЕС, кілька кладовищ…). Перебираються ВСІ комбінації варіантів
@@ -415,6 +542,9 @@ function parsePost(post, postT, text) {
   else if (cc && Math.abs(postT - cc.t) < 3 * 3600e3) ctx = cc.town;
   ctx = ctx || DEF;
   const lineTown = lines.map(townOfLine);
+  curHroms = new Set();   // громади, названі в повідомленні (явно «… СТГ» або через місто/село)
+  for (const l of lines) { const m = HR.exec(norm(l)); if (m) { const hi = hromadaInfo(m[1], hrKind(m[2])); if (hi) curHroms.add(hi.key); } }
+  for (const tw of lineTown) if (tw && tw.hrom) curHroms.add(tw.hrom);
   const hint = lines.filter((l, k) => lineTown[k] !== undefined).map(norm).join(' ') + ' ' + norm(DEF.name || '');
   const ctxAt = k => { for (let d = 0; d < lines.length; d++) { if (lineTown[k - d]) return lineTown[k - d]; if (lineTown[k + d]) return lineTown[k + d]; } return ctx; };
   const tracks = [], dbg = [], unres = [];
@@ -469,7 +599,8 @@ function parsePost(post, postT, text) {
       if (nb.length) Object.assign(p, onSeg({ lat: nb.reduce((a, q) => a + q.lat, 0) / nb.length, lon: nb.reduce((a, q) => a + q.lon, 0) / nb.length }, p.seg[0], p.seg[1]));
     });
     bestPath(tr.pts, tr.type);
-    tr.pts = tr.pts.map(({ seg, alts, ...p }) => p);
+    startOverWater(tr);
+    tr.pts = tr.pts.map(({ seg, alts, hrom, ...p }) => p);
     return { id: post + '#' + k, type: tr.type, status: tr.status, count: tr.count, t: tr.pts[tr.pts.length - 1].t, pts: tr.pts,
       header: tr.header, src: ch, link: 'https://t.me/' + post };
   });
@@ -550,6 +681,10 @@ http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'), p = u.pathname;
   const json = o => { res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)); };
   if (p === '/api/events') return json(events());
+  if (p === '/api/river') return json(RIVER);
+  if (p === '/api/areas') return json(HROMS.filter(h => h.lines).map(h => ({ key: h.key, label: h.label, lines: h.lines })));
+  if (p === '/api/hromadas') return json(HROMS.map(h => ({ name: h.label, centre: h.centre ? h.centre.name : null, boundary: !!h.lines,
+    settlements: GZ.places.filter(q => q.hrom === h.key && q.r >= 2).map(q => q.name) })));
   if (p === '/api/config') return json({ center: [DEF.lat, DEF.lon], zoom: loc.zoom || 12, title: loc.title || 'Нікопольщина', channels: CHANNELS });
   if (p === '/api/status') return json({ now: Date.now(), channels: CHANNELS, chStat, gz: gzInfo, geoQueue: gq.size });
   if (p === '/api/unresolved') {
@@ -567,6 +702,6 @@ http.createServer((req, res) => {
 }).listen(process.env.PORT || 3000, () => log('карта: http://localhost:' + (process.env.PORT || 3000)));
 
 compile({});
-loadGazetteer(false).catch(e => log(e.message));
+loadGazetteer(false).catch(e => log(e.message)).then(() => loadBoundaries(false)).catch(e => log(e.message)).then(() => loadRiver(false)).catch(e => log(e.message));
 if (!CHANNELS.length) log('УВАГА: у channels.json не вказано ім\'я каналу');
 CHANNELS.forEach((ch, i) => setTimeout(() => pollLoop(ch), 1500 + i * Math.round(POLL / Math.max(1, CHANNELS.length))));
